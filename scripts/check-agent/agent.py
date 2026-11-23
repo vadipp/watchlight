@@ -63,6 +63,39 @@ def failure_report(error):
     return {"code": "probe"}
 
 
+def validate_config(config):
+    """Reject scheduled-job probes that cannot survive a run or reboot."""
+    def check(c):
+        if c.get("kind") == "systemd":
+            if (not re.fullmatch(r"[A-Za-z0-9_.@:-]+\.service", c.get("unit", ""))
+                    or not pathlib.Path(c.get("path", "")).is_absolute()
+                    or not isinstance(c.get("max_age"), (int, float))
+                    or not math.isfinite(c["max_age"]) or c["max_age"] <= 0):
+                raise ValueError("systemd probes require a unit, durable receipt path and positive max_age")
+        if c.get("kind") == "any":
+            if not isinstance(c.get("checks"), list) or not c["checks"] or "probes" in c:
+                raise ValueError("any probes require a nonempty checks list")
+            for child in c["checks"]:
+                check(child)
+    for c in config["checks"]:
+        check(c)
+
+
+def systemd_probe(c):
+    validate_config({"checks": [c]})
+    output = command(["systemctl", "show", c["unit"], "-p", "LoadState", "-p", "ActiveState", "-p", "Result"])
+    fields = dict(line.split("=", 1) for line in output.decode().splitlines() if "=" in line)
+    if fields.get("LoadState") != "loaded" or fields.get("ActiveState") == "failed" or fields.get("Result") != "success":
+        raise ProbeFailure("evidence")
+    receipt = json.loads(pathlib.Path(c["path"]).read_text())
+    if (receipt.get("unit") != c["unit"] or receipt.get("success") is not True
+            or not isinstance(receipt.get("last_success"), (int, float))
+            or not isinstance(receipt.get("finished"), (int, float))
+            or not 0 < receipt["last_success"] <= receipt["finished"] <= time.time()):
+        raise ProbeFailure("evidence")
+    fresh(receipt["last_success"], c["max_age"])
+
+
 def container_status(state):
     for flag, status in [("Paused", "paused"), ("Restarting", "restarting"), ("Dead", "dead")]:
         if state.get(flag):
@@ -237,13 +270,7 @@ def probe(c):
             if c.get("contains", "") not in f.read(65536):
                 raise ProbeFailure("content")
     elif kind == "systemd":
-        output = command(["systemctl", "show", c["unit"], "-p", "Result", "-p", "ExecMainExitTimestampMonotonic"])
-        fields = dict(line.split("=", 1) for line in output.decode().splitlines() if "=" in line)
-        if fields.get("Result") != "success":
-            raise ProbeFailure("evidence")
-        finished = int(fields.get("ExecMainExitTimestampMonotonic", 0)) / 1e6
-        if not finished or not 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - finished <= c["max_age"]:
-            raise ProbeFailure("stale")
+        systemd_probe(c)
     elif kind == "certificate":
         with socket.create_connection((c["host"], c.get("port", 443)), timeout=10) as conn:
             with ssl.create_default_context().wrap_socket(conn, server_hostname=c["host"]) as tls:
@@ -468,6 +495,9 @@ def nginx_metrics(config, host):
 def main():
     with open(sys.argv[1]) as f:
         config = json.load(f)
+    validate_config(config)
+    if "--validate" in sys.argv[2:]:
+        return 0
     dry_run = "--dry-run" in sys.argv[2:]
     base = config["endpoint"]
     if config.get("endpoint_command"):

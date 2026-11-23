@@ -7,7 +7,8 @@ no listener, runs no web server, and needs no Watchlight owner password.
 Keep its JSON configuration and tokens outside Git, root-owned mode 0600. Install
 `agent.py` under `/usr/local/lib/watchlight-checks/`, the configuration under
 `/etc/watchlight-checks/config.json`, and create `/var/lib/watchlight-checks` for
-optional probe state. Review the systemd sandbox against your chosen commands.
+probe state. Scheduled jobs require durable receipts as described below.
+Review the systemd sandbox against your chosen commands.
 Only the heartbeat credential for each assigned monitor is needed on a host.
 
 ```json
@@ -39,7 +40,7 @@ Probe kinds: `docker` (all named containers running, not paused/restarting/dead,
 and healthy when a Docker health check exists), `http` (method, headers, optional body/status/contains), `command`
 (argv, optional timeout/contains), `timestamp` (ISO/Unix timestamp or JSON field
 with required result fields), `file_age` (mtime and marker text), `systemd`
-(successful recent completion in this boot), `certificate` (verified live TLS,
+(durable successful completion plus live unit failure detection), `certificate` (verified live TLS,
 minimum remaining days), `certificate_file` (local PEM remaining days), `query`
 (fresh nonempty VictoriaMetrics/Prometheus vector and numeric thresholds), and
 `any` (at least one successful evidence source). Query freshness should check
@@ -53,9 +54,59 @@ environment HTTP proxies are disabled. Agent commands and configuration are
 trusted operator input; do not accept them from web requests.
 
 Use `agent.py /path/to/config.json --dry-run` to run probes without sending any
-heartbeats. Run `python3 scripts/check-agent/test_agent.py` for synthetic failure,
+heartbeats. Use `--validate` to reject invalid configuration without probing or
+sending reports. Run `python3 -B -m unittest discover -s scripts/check-agent` for synthetic failure,
 freshness, authentication and timeout checks. The agent does not schedule backups,
 run restoration, renew certificates, or repair failing applications.
+
+## Scheduled jobs: durable completion evidence
+
+Never use boot-relative completion timestamps or replace a successful receipt
+when a new job starts. A normal in-progress attempt must preserve the last
+completed result and its age. Record failed attempts separately from successful
+recovery points; a new local capture is not evidence of a completed upload.
+Missing, failed, future-dated and overdue evidence must fail, including after a
+reboot. Do not hide these failures by increasing alert delays.
+
+Install `job-result.py` as `/usr/local/lib/watchlight-checks/job-result.py` and
+create a root-owned mode-0700 `/var/lib/watchlight-checks/jobs` directory. Add
+this drop-in to each monitored **Type=oneshot** service:
+
+```ini
+[Service]
+ExecStopPost=/usr/bin/python3 -B /usr/local/lib/watchlight-checks/job-result.py %n /var/lib/watchlight-checks/jobs/%n.json
+```
+
+Append this hook after existing hooks. It runs for successes and failures and
+atomically records the unit, last-success time, latest completion time and result.
+Grant the job write access to the receipt directory if its sandbox or service
+user requires it; the collector only needs read access. Keep the directory on
+persistent storage. `SERVICE_RESULT` is supplied by systemd; invoking the writer
+without it is rejected. Do not use this template for long-running services or
+oneshot services with `RemainAfterExit=yes`.
+
+```json
+{
+  "id": "scheduled-renewal",
+  "token": "REPLACE_WITH_A_PRIVATE_HEARTBEAT_TOKEN",
+  "kind": "systemd",
+  "unit": "example-renewal.service",
+  "path": "/var/lib/watchlight-checks/jobs/example-renewal.service.json",
+  "max_age": 129600
+}
+```
+
+Reload systemd after installing drop-ins; no job restart is needed. On migration,
+while the job is inactive, `job-result.py UNIT PATH --seed` can initialize a
+missing receipt from verified system-manager success/failure journal events.
+It preserves the original completion times and refuses to overwrite a receipt.
+If no events remain, wait for a genuine scheduled completion; never fabricate
+success or run a disruptive job just to clear an alert. Ordinary checks remain
+read-only. A failed attempt continues to fail during a retry until it succeeds.
+
+`kind: systemd` without `path` is rejected, including inside `any` probes.
+Validate new configurations before installation. Upload checks must refer to the
+last completed off-server recovery point, not a newer local staging directory.
 
 ## One aggregate per Compose project
 
