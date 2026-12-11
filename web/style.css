@@ -419,3 +419,8 @@ footer.note { margin: 24px 0 0; }
 .summary.maintenance { border-color: #388bfd; color: #8fbeff; }
 
 .maintenance-history { overflow-wrap: anywhere; }
+
+.history-legend .up { color: var(--green); }
+.history-legend .down { color: var(--red); }
+.history-legend .unknown { color: #586776; }
+.history-legend .maintenance { color: #388bfd; }

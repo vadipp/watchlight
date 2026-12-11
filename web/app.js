@@ -151,7 +151,11 @@ function renderDetail() {
   detail.append(metrics);
   const h = v.buckets.filter(b => b.checks > b.failures).map(b => ({time: (b.time+b.end)/2, latency: b.latency}));
   const section = el("div", undefined, "section");
-  const historyLabel = el("div", `${v.samples} observed checks · green: up · red: down · grey: unknown · blue: maintenance`, "label");
+  const historyLabel = el("div", `${v.samples} observed checks · `, "label history-legend");
+  for (const [index, status] of ["up", "down", "unknown", "maintenance"].entries()) {
+    if (index) historyLabel.append(" · ");
+    historyLabel.append(el("span", status, status));
+  }
   section.append(historyLabel);
   const bars = el("div", undefined, "bars");
   const tooltip = el("p", "Tap a bar for details.", "label bar-details");
