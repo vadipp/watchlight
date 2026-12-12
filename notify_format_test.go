@@ -17,16 +17,27 @@ func TestNotificationOutboxFormat(t *testing.T) {
 			s := testStore(t)
 			m := testMonitor()
 			m.Type = tc.kind
+			m.MaxAge = "5m"
 			if tc.disabled {
 				enabled := false
 				m.RecordLatency = &enabled
 			}
 			for i := 0; i < m.Failures; i++ {
+				if m.Type == "heartbeat" {
+					if err := s.heartbeat(m.ID, "Connection refused\nby server"); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := s.record(m, false, 0, "Connection refused\nby server", true); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for i := 0; i < m.Successes; i++ {
+				if m.Type == "heartbeat" {
+					if err := s.heartbeat(m.ID, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := s.record(m, true, 42.4, "", true); err != nil {
 					t.Fatal(err)
 				}

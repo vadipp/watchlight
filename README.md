@@ -53,6 +53,11 @@ are rejected. Changes take effect after validation and restart.
 A failure threshold must be reached before going down; the success threshold
 must be reached before recovery. An initial down event alerts; initial successful
 startup does not. Missing scheduler progress appears as unknown, never healthy.
+Heartbeat failure and recovery counters advance once per distinct fresh report,
+including reports received in the same second. Re-evaluating the latest report
+does not advance either counter. Missing/overdue heartbeats still fail each
+evaluation after `max_age`. Report counters survive restarts; confirmation of a
+fresh report starts anew when upgrading from evaluation-based counting.
 The grouped window selector offers 4 hours, 24 hours (default), and 7 days.
 Observed uptime, history and response-time plots share that exact rolling window;
 timestamps use dd.mm.yyyy and 24-hour local time.

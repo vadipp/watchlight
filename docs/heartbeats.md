@@ -39,6 +39,15 @@ pings, an outage is confirmed roughly 3–3.5 minutes after the last arrival
 recovers at the next evaluation. No ping after a new installation is a failure,
 not an indefinitely healthy grace period. Arrival timestamps survive restarts.
 
+For fresh reports, `failures` and `successes` count distinct reports observed by
+the evaluator, not repeated assessments of the same report. Each accepted
+arrival has a persisted sequence number, including arrivals within one second.
+If several reports arrive between evaluations, only the latest is assessed;
+earlier superseded reports do not count toward confirmation. Overdue or missing
+reports continue to fail each evaluation so a stopped collector is detected.
+At a one-minute report cadence, three failed reports take roughly two minutes
+after the first failed report to confirm, plus evaluation scheduling delay.
+
 ## Home Assistant example
 
 Merge these sections into existing configuration; do not duplicate existing root

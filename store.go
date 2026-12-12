@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS observation_windows(id TEXT PRIMARY KEY,fail_since IN
 CREATE TABLE IF NOT EXISTS hourly(id TEXT NOT NULL,hour INTEGER NOT NULL,total INTEGER NOT NULL,successes INTEGER NOT NULL,latency_sum REAL NOT NULL,latency_max REAL NOT NULL,PRIMARY KEY(id,hour));
 CREATE TABLE IF NOT EXISTS heartbeats(id TEXT PRIMARY KEY,time INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS heartbeat_reports(id TEXT PRIMARY KEY,time INTEGER NOT NULL,detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS heartbeat_samples(id TEXT PRIMARY KEY,version INTEGER NOT NULL,consumed INTEGER NOT NULL);
+INSERT OR IGNORE INTO heartbeat_samples SELECT id,0,-1 FROM heartbeats;
 CREATE TABLE IF NOT EXISTS snoozes(id TEXT PRIMARY KEY,armed INTEGER NOT NULL,passes INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS snooze_recovery(id TEXT PRIMARY KEY,since INTEGER NOT NULL,last INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS maintenance(monitor_id TEXT NOT NULL,operation_id TEXT NOT NULL,reason TEXT NOT NULL,source TEXT NOT NULL,starts_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,completed_at INTEGER,PRIMARY KEY(monitor_id,operation_id));
@@ -80,6 +82,10 @@ func (s *Store) heartbeat(id, detail string) error {
 		return err
 	}
 	if _, err = tx.Exec("INSERT INTO heartbeat_reports VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET time=excluded.time,detail=excluded.detail", id, now, detail); err != nil {
+		return err
+	}
+	// An arrival counter distinguishes reports even within the same second.
+	if _, err = tx.Exec("INSERT INTO heartbeat_samples VALUES(?,1,0) ON CONFLICT(id) DO UPDATE SET version=version+1", id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -115,6 +121,32 @@ func (s *Store) recordAt(m Monitor, ok bool, lat float64, detail string, notify 
 		v.Fail = 0
 		v.Pass = 0
 	}
+	advance := true
+	if m.Type == "heartbeat" {
+		// Read and consume the same snapshot in this transaction. A report that
+		// arrives between a check and its recording cannot be misattributed.
+		var last, version, consumed int64
+		e = tx.QueryRow(`SELECT h.time,coalesce(r.detail,''),coalesce(b.version,0),coalesce(b.consumed,-1)
+FROM heartbeats h LEFT JOIN heartbeat_reports r ON r.id=h.id AND r.time=h.time
+LEFT JOIN heartbeat_samples b ON b.id=h.id WHERE h.id=?`, m.ID).Scan(&last, &detail, &version, &consumed)
+		if e != nil && e != sql.ErrNoRows {
+			return e
+		}
+		ok, detail = heartbeatResult(last, detail, checked, m)
+		// Missing/expired evidence is evaluated each interval so a dead
+		// collector still goes down without another report arriving.
+		if last != 0 && checked.Sub(time.Unix(last, 0)) <= duration(m.MaxAge) {
+			// Pre-upgrade streaks may contain repeated evaluations. Keep the
+			// confirmed status/history but start confirmation from real samples.
+			if consumed == -1 {
+				v.Fail, v.Pass = 0, 0
+			}
+			advance = version != consumed || fp != configFP
+			if _, e = tx.Exec("INSERT INTO heartbeat_samples VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET consumed=excluded.consumed", m.ID, version, version); e != nil {
+				return e
+			}
+		}
+	}
 	var snoozePasses int
 	snoozeErr := tx.QueryRow("SELECT passes FROM snoozes WHERE id=?", m.ID).Scan(&snoozePasses)
 	if snoozeErr != nil && snoozeErr != sql.ErrNoRows {
@@ -141,12 +173,12 @@ func (s *Store) recordAt(m Monitor, ok bool, lat float64, detail string, notify 
 		if _, e = tx.Exec("INSERT INTO snooze_recovery VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET since=excluded.since,last=excluded.last", m.ID, since, now); e != nil {
 			return e
 		}
-		if ok {
+		if ok && advance {
 			snoozePasses++
-		} else {
+		} else if !ok {
 			snoozePasses = 0
 		}
-		recovered = ok && snoozePasses >= m.Successes && now-since >= 600
+		recovered = ok && advance && snoozePasses >= m.Successes && now-since >= 600
 		if recovered {
 			if _, e = tx.Exec("DELETE FROM snooze_recovery WHERE id=?", m.ID); e != nil {
 				return e
@@ -179,13 +211,13 @@ func (s *Store) recordAt(m Monitor, ok bool, lat float64, detail string, notify 
 			failSince = now
 		}
 	}
-	if ok {
+	if ok && advance {
 		v.Pass++
 		v.Fail = 0
 		if v.Pass >= m.Successes {
 			v.Status = "up"
 		}
-	} else {
+	} else if advance {
 		v.Fail++
 		v.Pass = 0
 		if v.Fail >= m.Failures {

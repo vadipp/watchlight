@@ -23,6 +23,8 @@ import struct
 import uuid
 import pathlib
 import ipaddress
+import random
+import threading
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -65,6 +67,10 @@ def failure_report(error):
 
 def validate_config(config):
     """Reject scheduled-job probes that cannot survive a run or reboot."""
+    spread = config.get("spread_seconds", 60)
+    if (isinstance(spread, bool) or not isinstance(spread, (int, float))
+            or not math.isfinite(spread) or not 0 <= spread <= 3600):
+        raise ValueError("spread_seconds must be finite and between 0 and 3600")
     def check(c):
         if c.get("kind") == "systemd":
             if (not re.fullmatch(r"[A-Za-z0-9_.@:-]+\.service", c.get("unit", ""))
@@ -492,6 +498,37 @@ def nginx_metrics(config, host):
             for server, v in state["servers"].items()]
 
 
+class StartPacer:
+    """Space actual probe starts, including when all workers were busy.
+
+    Reserve from the current clock, not a series of overdue deadlines: a slow
+    batch must never cause queued probes to catch up in a burst.
+    """
+    def __init__(self, spacing, clock=time.monotonic, sleep=time.sleep, phase=None):
+        self.spacing, self.clock, self.sleep = spacing, clock, sleep
+        self.lock = threading.Lock()
+        self.next_start = clock() + (random.uniform(0, spacing) if phase is None else phase)
+
+    def wait(self):
+        with self.lock:
+            delay = self.next_start - self.clock()
+            if delay > 0:
+                self.sleep(delay)
+            self.next_start = self.clock() + self.spacing
+
+
+def run_checks(config, base, dry_run):
+    checks = config["checks"]
+    pacer = StartPacer(config.get("spread_seconds", 60) / max(1, len(checks)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        def timed(c):
+            pacer.wait()
+            start = time.monotonic()
+            ok = run_one(c, base.rstrip("/"), dry_run)
+            return ok, time.monotonic() - start
+        return list(pool.map(timed, checks))
+
+
 def main():
     with open(sys.argv[1]) as f:
         config = json.load(f)
@@ -508,12 +545,7 @@ def main():
     # HTTP endpoints must be explicitly opted into for an isolated local network.
     if parsed.scheme != "https" and not config.get("allow_private_http", False):
         raise ValueError("HTTPS required")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        def timed(c):
-            start = time.monotonic()
-            ok = run_one(c, base.rstrip("/"), dry_run)
-            return ok, time.monotonic() - start
-        results = list(pool.map(timed, config["checks"]))
+    results = run_checks(config, base, dry_run)
     if config.get("metrics_path") and not dry_run:
         try:
             export_metrics(config, config["checks"], results)

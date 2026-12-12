@@ -19,6 +19,19 @@ var freshConnectionClient = func() *http.Client {
 	return &http.Client{Transport: transport}
 }()
 
+func heartbeatResult(last int64, detail string, now time.Time, m Monitor) (bool, string) {
+	if last == 0 {
+		return false, "heartbeat unavailable"
+	}
+	if now.Sub(time.Unix(last, 0)) > duration(m.MaxAge) {
+		if detail != "" {
+			return false, "heartbeat overdue; last report: " + detail
+		}
+		return false, "heartbeat overdue"
+	}
+	return detail == "", detail
+}
+
 func check(ctx context.Context, m Monitor, s *Store) (bool, float64, string) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, duration(m.Timeout))
@@ -31,16 +44,8 @@ func check(ctx context.Context, m Monitor, s *Store) (bool, float64, string) {
 		if err := s.QueryRow("SELECT h.time,coalesce(r.detail,'') FROM heartbeats h LEFT JOIN heartbeat_reports r ON r.id=h.id AND r.time=h.time WHERE h.id=?", m.ID).Scan(&last, &detail); err != nil {
 			return false, 0, "heartbeat unavailable"
 		}
-		if last == 0 || time.Since(time.Unix(last, 0)) > duration(m.MaxAge) {
-			if detail != "" {
-				return false, 0, "heartbeat overdue; last report: " + detail
-			}
-			return false, 0, "heartbeat overdue"
-		}
-		if detail != "" {
-			return false, 0, detail
-		}
-		return true, 0, ""
+		ok, detail := heartbeatResult(last, detail, time.Now(), m)
+		return ok, 0, detail
 	case "tcp":
 		var c net.Conn
 		c, e = (&net.Dialer{}).DialContext(ctx, "tcp", m.Target)
@@ -95,7 +100,13 @@ func runMonitors(ctx context.Context, c Config, s *Store) func() {
 			tick := time.NewTicker(duration(m.Interval))
 			defer tick.Stop()
 			for {
-				ok, lat, msg := check(ctx, m, s)
+				var ok bool
+				var lat float64
+				var msg string
+				// Heartbeat evaluation is read atomically with its recording.
+				if m.Type != "heartbeat" {
+					ok, lat, msg = check(ctx, m, s)
+				}
 				if ctx.Err() != nil {
 					return
 				}

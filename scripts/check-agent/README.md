@@ -11,6 +11,15 @@ probe state. Scheduled jobs require durable receipts as described below.
 Review the systemd sandbox against your chosen commands.
 Only the heartbeat credential for each assigned monitor is needed on a host.
 
+Each cycle spreads check starts across `spread_seconds` (default 60 seconds).
+One shared start gate spaces every check by `spread_seconds / number_of_checks`,
+with a random initial offset of up to one spacing interval. Up to four probes
+may remain in flight; slow probes can extend the cycle, but queued checks never
+catch up in a burst. This spaces top-level check starts, not individual requests
+inside a compound probe. Zero disables pacing for explicit diagnostic runs.
+Keep the systemd start timeout above the spread window plus probe/delivery time.
+Probe duration metrics exclude time waiting for the start gate.
+
 ```json
 {
   "endpoint": "https://status.example.com",
@@ -29,7 +38,9 @@ Only the heartbeat credential for each assigned monitor is needed on a host.
 ```
 
 Each successful probe POSTs its token in the Authorization header. Failed probes POST a structured error code and, for HTTP status failures, the numeric
-status. Fresh failures use the primary failure threshold. Missing reports separately
+status. Fresh failures use the primary failure threshold, counting each distinct
+received report once rather than counting repeated evaluations of that report.
+Recovery thresholds also require distinct reports. Missing reports separately
 expire after the freshness window. Configure `max_age` on the primary to tolerate agent scheduling and probe
 runtime (five minutes is a reasonable starting point for a one-minute timer).
 Probe failures log IDs and sanitized reports; delivery failures are logged separately.
