@@ -237,6 +237,8 @@ func TestHeartbeatReportsRejectUnsafePayloads(t *testing.T) {
 		`{"error":{"code":"secret"}}`, `{"error":{"code":"http_status","http_status":999}}`,
 		`{"error":{"code":"dns","http_status":500}}`, `{"error":{"code":"http_status"}}`,
 		`{"error":{"code":"tls","message":"secret"}}`,
+		`{"error":{"code":"backup_failed","message":"secret"}}`,
+		`{"error":{"code":"backup_stale","http_status":500}}`,
 		`{"error":{"code":"tls"},"failures":[{"name":"worker","status":"exited"}]}`,
 		`{"failures":[{"name":"<script>","status":"exited"}]}`,
 		`{"failures":[{"name":"worker","status":"secret raw output"}]}`,
@@ -274,6 +276,11 @@ func TestGeneralProbeReportRecoveryAndMissingCollector(t *testing.T) {
 		{`{"error":{"code":"dns"}}`, "probe failed: dns"},
 		{`{"error":{"code":"tls"}}`, "probe failed: tls"},
 		{`{"error":{"code":"timeout"}}`, "probe failed: timeout"},
+		{`{"error":{"code":"backup_failed"}}`, "Latest backup attempt failed"},
+		{`{"error":{"code":"capture_incomplete"}}`, "Incomplete backup capture requires review"},
+		{`{"error":{"code":"upload_missing"}}`, "No completed off-server upload evidence"},
+		{`{"error":{"code":"backup_stale"}}`, "Backup capture exceeds its maximum age"},
+		{`{"error":{"code":"backup_evidence_invalid"}}`, "Backup evidence is invalid or unreadable"},
 	} {
 		if send(tc.body) != 204 {
 			t.Fatal("report rejected")

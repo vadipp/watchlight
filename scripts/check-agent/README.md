@@ -161,6 +161,18 @@ Codes cover HTTP status, DNS, TLS, timeout, connection, content, command, stale
 evidence, certificate expiry, metrics, file and unclassified probe failures.
 Raw exceptions, URLs, headers, response bodies and command output are excluded.
 
+For backup status helpers, use `kind: report` with `argv` and an optional
+`timeout` (default 25 seconds). The command must exit successfully and print
+`{"ok":true}` or `{"ok":false,"error":{"code":"backup_failed"}}` as JSON.
+Failure codes `backup_failed`, `capture_incomplete`, `upload_missing`,
+`backup_stale` and `backup_evidence_invalid` produce specific private alert
+messages. The helper owns its freshness threshold; `backup_stale` means its
+maximum capture age was exceeded. Both `report` and `transport` accept these
+fixed codes and the existing transport error codes; unknown codes become
+`probe`. Arbitrary text and extra output fields are never forwarded. Nonzero
+command exits still produce `command`; an execution deadline produces `timeout`.
+Deploy primary support before changing collectors to send new codes.
+
 ## Additional functional probes
 
 - `dns_udp`: `host`, `port`, `name`; sends an A query with a random transaction ID

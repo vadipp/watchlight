@@ -411,6 +411,16 @@ func heartbeatDetail(w http.ResponseWriter, r *http.Request) (string, error) {
 			return fmt.Sprintf("HTTP %d", e.HTTPStatus), nil
 		case "dns", "tls", "timeout", "connection", "content", "command", "stale", "certificate_expiring", "metric", "evidence", "file", "probe":
 			return "probe failed: " + e.Code, nil
+		case "backup_failed":
+			return "Latest backup attempt failed", nil
+		case "capture_incomplete":
+			return "Incomplete backup capture requires review", nil
+		case "upload_missing":
+			return "No completed off-server upload evidence", nil
+		case "backup_stale":
+			return "Backup capture exceeds its maximum age", nil
+		case "backup_evidence_invalid":
+			return "Backup evidence is invalid or unreadable", nil
 		default:
 			return "", fmt.Errorf("invalid probe error")
 		}

@@ -194,12 +194,13 @@ def command(argv, timeout=25):
 
 def probe(c):
     kind = c["kind"]
-    if kind == "transport":
-        result = json.loads(command(c["argv"]))
+    if kind in ("transport", "report"):
+        result = json.loads(command(c["argv"], c.get("timeout", 25)))
         if result.get("ok") is not True:
             error = result.get("error", {})
             code = error.get("code", "probe")
-            if code not in ("http_status", "dns", "tls", "timeout", "connection", "content", "probe"):
+            if code not in ("http_status", "dns", "tls", "timeout", "connection", "content", "probe",
+                            "backup_failed", "capture_incomplete", "upload_missing", "backup_stale", "backup_evidence_invalid"):
                 code = "probe"
             raise ProbeFailure(code, error.get("http_status") if code == "http_status" else None)
     elif kind == "dns_udp":

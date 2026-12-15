@@ -10,6 +10,26 @@ agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 
 class AgentTests(unittest.TestCase):
+    def test_backup_reports_forward_only_fixed_codes(self):
+        import json, io
+        from contextlib import redirect_stdout
+        codes = ["backup_failed", "capture_incomplete", "upload_missing",
+                 "backup_stale", "backup_evidence_invalid", "secret output"]
+        c = {"id":"fixture", "kind":"report", "argv":["example-status", "--json"],
+             "timeout":15, "token":"private"}
+        for code in codes:
+            output = json.dumps({"ok":False, "error":{"code":code, "message":"secret output"}}).encode()
+            log = io.StringIO()
+            with patch.object(agent,"command",return_value=output) as cmd, patch.object(agent,"request") as post, redirect_stdout(log):
+                self.assertFalse(agent.run_one(c,"https://example.com",False))
+                cmd.assert_called_once_with(c["argv"],15)
+                expected = code if code in codes[:-1] else "probe"
+                self.assertEqual(json.loads(post.call_args.kwargs["body"]), {"error":{"code":expected}})
+                self.assertNotIn("secret output",log.getvalue())
+        with patch.object(agent,"command",return_value=b'{"ok":true}'), patch.object(agent,"request") as post:
+            self.assertTrue(agent.run_one(c,"https://example.com",False))
+            self.assertIsNone(post.call_args.kwargs.get("body"))
+
     def test_failure_posts_sanitized_report(self):
         with patch.object(agent, "probe", side_effect=ValueError()), patch.object(agent, "request") as post:
             self.assertFalse(agent.run_one({"id":"fixture","token":"private"},"https://example.com",False))
