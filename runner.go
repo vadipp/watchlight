@@ -61,6 +61,33 @@ func check(ctx context.Context, m Monitor, s *Store) (bool, float64, string) {
 			if m.DisableKeepAlive {
 				client = freshConnectionClient
 			}
+			if m.ConnectAddress != "" {
+				transport := http.DefaultTransport.(*http.Transport).Clone()
+				transport.Proxy = nil
+				transport.DisableKeepAlives = true
+				original := req.URL.Hostname()
+				port := req.URL.Port()
+				if port == "" {
+					port = "80"
+					if req.URL.Scheme == "https" {
+						port = "443"
+					}
+				}
+				authority := net.JoinHostPort(original, port)
+				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if address == authority {
+						address = m.ConnectAddress
+					}
+					return (&net.Dialer{}).DialContext(ctx, network, address)
+				}
+				client = &http.Client{Transport: transport}
+				defer transport.CloseIdleConnections()
+			}
+			if m.DisableRedirects {
+				copy := *client
+				copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				client = &copy
+			}
 			r, e = client.Do(req)
 			if e == nil {
 				defer r.Body.Close()

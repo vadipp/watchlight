@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -38,6 +39,8 @@ type Config struct {
 	Watchdog          *Watchdog    `yaml:"watchdog"`
 }
 type Monitor struct {
+	ConnectAddress   string `yaml:"connect_address" json:"connect_address,omitempty"`
+	DisableRedirects bool   `yaml:"disable_redirects" json:"disable_redirects,omitempty"`
 	DisableKeepAlive bool   `yaml:"disable_keep_alive" json:"-"`
 	RecordLatency    *bool  `yaml:"record_latency" json:"-"`
 	Description      string `yaml:"description" json:"-"`
@@ -133,6 +136,13 @@ func loadConfig(path string) (Config, error) {
 		if m.Name == "" {
 			m.Name = m.ID
 		}
+		if m.ConnectAddress != "" {
+			host, port, err := net.SplitHostPort(m.ConnectAddress)
+			n, portErr := strconv.Atoi(port)
+			if m.Type != "http" || err != nil || net.ParseIP(host) == nil || portErr != nil || n < 1 || n > 65535 {
+				return c, errors.New("connect_address requires an HTTP monitor and an IP:port address")
+			}
+		}
 		if m.Interval == "" {
 			m.Interval = "30s"
 		}
@@ -150,6 +160,9 @@ func loadConfig(path string) (Config, error) {
 		}
 		if duration(m.Interval) < time.Second || duration(m.Timeout) <= 0 || duration(m.Timeout) > duration(m.Interval) || m.Failures < 1 || m.Successes < 1 {
 			return c, fmt.Errorf("%s: invalid timing or thresholds", m.ID)
+		}
+		if m.DisableRedirects && m.Type != "http" {
+			return c, fmt.Errorf("%s: disable_redirects is only supported for HTTP checks", m.ID)
 		}
 		if m.DisableKeepAlive && m.Type != "http" {
 			return c, fmt.Errorf("%s: disable_keep_alive is only supported for HTTP checks", m.ID)

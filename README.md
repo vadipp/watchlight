@@ -37,6 +37,13 @@ Do not put secrets in YAML, command arguments, URLs or Git.
   history is retained but hidden while disabled. Uptime and incidents are unaffected.
   Disabled timings use zero placeholders in storage and history responses;
   `latency_ms` is null. This setting does not reset incident thresholds.
+  Set `connect_address: "192.0.2.10:443"` on an HTTP monitor to select its connection
+  address while preserving the target URL, HTTP Host and TLS certificate verification.
+  This bypasses proxies for that check and applies only to the original target
+  authority; redirects to other authorities use normal resolution. Unset monitors
+  retain normal DNS and connection behavior.
+  Set `disable_redirects: true` to check a redirect response itself using
+  `expected_status`, without depending on the destination service.
   Set `disable_keep_alive: true` to open a fresh connection for every HTTP check,
   including redirects. This avoids retries on stale pooled connections, but adds
   TCP/TLS connection setup to each measurement. Connection reuse is enabled by
