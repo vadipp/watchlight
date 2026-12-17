@@ -317,12 +317,21 @@ func (w *notificationWorker) tick(ctx context.Context, now int64) error {
 	}
 	method := "sendMessage"
 	form := url.Values{"chat_id": {w.chat}, "text": {batch.Body}}
+	var statusReply string
 	if len(batch.Seqs) == 0 {
-		if now-w.lastProbe < 60 {
-			return nil
+		err := w.store.QueryRow("SELECT value FROM metadata WHERE key='telegram_status_reply'").Scan(&statusReply)
+		if err != nil && err != sql.ErrNoRows {
+			return err
 		}
-		method = "getMe"
-		form = url.Values{}
+		if statusReply != "" {
+			form.Set("text", statusReply)
+		} else {
+			if now-w.lastProbe < 60 {
+				return nil
+			}
+			method = "getMe"
+			form = url.Values{}
+		}
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	err = w.call(callCtx, method, form)
@@ -349,6 +358,13 @@ func (w *notificationWorker) tick(ctx context.Context, now int64) error {
 	}
 	state.Attempts = 0
 	state.Next = now + 3
+	if statusReply != "" {
+		// A newer command may have replaced this snapshot while sending.
+		if _, err := w.store.Exec("DELETE FROM metadata WHERE key='telegram_status_reply' AND value=?", statusReply); err != nil {
+			return err
+		}
+		return w.store.setMeta("telegram_delivery", state)
+	}
 	if method == "sendMessage" {
 		return w.store.acknowledgeBatch(batch, state)
 	}

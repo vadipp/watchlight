@@ -46,6 +46,9 @@ func telegramCall(ctx context.Context, token, method string, form url.Values) er
 	return telegramCallUsing(ctx, http.DefaultClient, token, method, form)
 }
 func telegramCallUsing(ctx context.Context, client *http.Client, token, method string, form url.Values) error {
+	return telegramResultUsing(ctx, client, token, method, form, nil)
+}
+func telegramResultUsing(ctx context.Context, client *http.Client, token, method string, form url.Values, output any) error {
 	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+token+"/"+method, strings.NewReader(form.Encode()))
 	if e != nil {
 		return errors.New("invalid Telegram request")
@@ -57,14 +60,20 @@ func telegramCallUsing(ctx context.Context, client *http.Client, token, method s
 	}
 	defer r.Body.Close()
 	var result struct {
-		OK         bool `json:"ok"`
-		ErrorCode  int  `json:"error_code"`
+		OK         bool            `json:"ok"`
+		Result     json.RawMessage `json:"result"`
+		ErrorCode  int             `json:"error_code"`
 		Parameters struct {
 			RetryAfter int64 `json:"retry_after"`
 		} `json:"parameters"`
 	}
-	if e = json.NewDecoder(io.LimitReader(r.Body, 65536)).Decode(&result); e != nil || r.StatusCode != 200 || !result.OK {
+	if e = json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&result); e != nil || r.StatusCode != 200 || !result.OK {
 		return &telegramError{RateLimited: r.StatusCode == 429 || result.ErrorCode == 429, RetryAfter: result.Parameters.RetryAfter}
+	}
+	if output != nil {
+		if json.Unmarshal(result.Result, output) != nil {
+			return errors.New("invalid Telegram result")
+		}
 	}
 	return nil
 }

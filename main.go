@@ -120,7 +120,9 @@ func execute() int {
 	waitMonitors := runMonitors(ctx, c, s)
 	notifierDone := make(chan struct{})
 	go func() { defer close(notifierDone); runNotifications(ctx, c, s) }()
-	defer func() { stop(); waitMonitors(); <-notifierDone }()
+	commandsDone := make(chan struct{})
+	go func() { defer close(commandsDone); runTelegramCommands(ctx, c, s) }()
+	defer func() { stop(); waitMonitors(); <-notifierDone; <-commandsDone }()
 	srv := &http.Server{Addr: c.Listen, Handler: handler(c, s), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	go func() {
 		<-ctx.Done()

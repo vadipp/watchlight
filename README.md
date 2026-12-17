@@ -100,6 +100,15 @@ Raw retention shorter than the selected window appears as unknown coverage.
 ## Notifications
 
 Uncomment `telegram` in the example and provide the named token/chat variables.
+
+In the configured private destination chat, `/status` returns total, up, down,
+unknown and maintenance counts, followed by up to five currently down checks,
+newest outage first. Maintenance checks have their own count and are omitted
+from the down list. Times use the configured Telegram timezone. Commands from
+other chats, groups and channels are ignored. The primary polls for commands;
+do not configure a webhook or another update consumer for the same bot.
+Replies share alert delivery pacing and retries. Repeated pending requests are
+coalesced; commands older than five minutes are ignored after downtime.
 Down and recovery transitions enter the SQLite outbox in the same transaction as
 incident history. Normal delivery collects events for ten seconds, then batches
 by monitor. A single resulting alert or monitor summary omits the batch header.
