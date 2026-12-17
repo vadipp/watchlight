@@ -10,6 +10,35 @@ agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 
 class AgentTests(unittest.TestCase):
+    def test_http_redirects_are_opt_in_and_keep_expected_status(self):
+        import http.server, threading
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302 if self.path == "/redirect" else 200)
+                if self.path == "/redirect": self.send_header("Location", "/final")
+                self.end_headers()
+                self.wfile.write(b"final body")
+            def log_message(self, *args): pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = "http://127.0.0.1:" + str(server.server_port) + "/redirect"
+        try:
+            with self.assertRaises(agent.urllib.error.HTTPError): agent.request(url)
+            self.assertEqual(agent.request(url, status=302), b"final body")
+            agent.probe({"kind":"http", "url":url, "follow_redirects":True,
+                         "timeout":2, "contains":"final body"})
+            with self.assertRaises(agent.ProbeFailure):
+                agent.request(url, status=201, follow_redirects=True)
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+
+    def test_http_probe_forwards_timeout_and_redirect_policy(self):
+        with patch.object(agent, "request", return_value=b"ok") as request:
+            agent.probe({"kind":"http", "url":"https://example.com", "timeout":3,
+                         "follow_redirects":True, "contains":"ok"})
+            self.assertEqual(request.call_args.kwargs, {"timeout":3, "follow_redirects":True})
+
     def test_backup_reports_forward_only_fixed_codes(self):
         import json, io
         from contextlib import redirect_stdout

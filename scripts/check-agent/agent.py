@@ -153,10 +153,11 @@ def compose_probe(c):
         raise ContainerFailure(failures)
 
 
-def request(url, method="GET", headers=None, body=None, status=200):
+def request(url, method="GET", headers=None, body=None, status=200, timeout=15, follow_redirects=False):
     req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
     try:
-        response = HTTP.open(req, timeout=15)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if follow_redirects else HTTP
+        response = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as error:
         if error.code != status:
             raise
@@ -258,7 +259,8 @@ def probe(c):
         if c.get("bearer_token_file"):
             headers["Authorization"] = "Bearer " + pathlib.Path(c["bearer_token_file"]).read_text().strip()
         output = request(url, c.get("method", "GET"), headers,
-                         c.get("body", "").encode() if "body" in c else None, c.get("status", 200))
+                         c.get("body", "").encode() if "body" in c else None, c.get("status", 200),
+                         timeout=c.get("timeout", 15), follow_redirects=c.get("follow_redirects", False))
         if c.get("contains", "").encode() not in output:
             raise ProbeFailure("content")
     elif kind == "timestamp":

@@ -64,6 +64,11 @@ local/private network. HTTPS uses system certificate verification. Redirects and
 environment HTTP proxies are disabled. Agent commands and configuration are
 trusted operator input; do not accept them from web requests.
 
+HTTP probes accept `timeout` in seconds (default 15) and `follow_redirects`
+(default false). Enabling redirects checks the final response against the same
+expected status and body condition. Use it only for trusted targets without
+sensitive request headers. Heartbeat delivery always keeps redirects disabled.
+
 Use `agent.py /path/to/config.json --dry-run` to run probes without sending any
 heartbeats. Use `--validate` to reject invalid configuration without probing or
 sending reports. Run `python3 -B -m unittest discover -s scripts/check-agent` for synthetic failure,
