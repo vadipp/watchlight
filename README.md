@@ -233,11 +233,18 @@ status_pages:
   - slug: overview
     name: Service overview
     monitors: [example-web]
+    monitor_names:
+      example-web: Website
 ```
 
 This serves `/status/overview` and its scoped JSON at `/api/status/overview`.
 Unknown pages return 404. Without a default page, `/` retains the original public
 view. `/api/public` retains the aggregate list of public monitors for compatibility.
+
+Optional `monitor_names` override monitor display names on that page, including its
+summary and detail APIs. Each key must be a page member and each name must be
+nonempty. Other pages, the owner dashboard, alerts and `/api/public` retain the
+monitor's configured name. IDs, check behavior and history are unchanged.
 
 ## Owner dashboard groups
 

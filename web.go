@@ -87,6 +87,14 @@ func handler(c Config, s *Store) http.Handler {
 	maintenanceRoutes(mux, c, s, auth)
 	monitorStatusRoute(mux, c, s, auth)
 	snapshot := func(private bool, page *StatusPage) http.HandlerFunc {
+		name := func(m Monitor) string {
+			if !private && page != nil {
+				if alias, ok := page.MonitorNames[m.ID]; ok {
+					return alias
+				}
+			}
+			return m.Name
+		}
 		return func(w http.ResponseWriter, r *http.Request) {
 			detailID := r.PathValue("id")
 			active, err := s.activeMaintenance(r.Context(), time.Now().Unix())
@@ -138,7 +146,7 @@ func handler(c Config, s *Store) http.Handler {
 					if !allowed(m) {
 						continue
 					}
-					v := MonitorSummary{ID: m.ID, Name: m.Name, Maintenance: active[m.ID]}
+					v := MonitorSummary{ID: m.ID, Name: name(m), Maintenance: active[m.ID]}
 					v.State.Status = status(m, states[m.ID]).Status
 					if private {
 						v.Group = m.Group
@@ -219,7 +227,7 @@ func handler(c Config, s *Store) http.Handler {
 					buckets[i].Latency = 0
 				}
 			}
-			view := View{LatencyEnabled: m.recordsLatency(), MaintenanceActive: active[m.ID], WindowStart: start, WindowEnd: end, Buckets: buckets, ID: m.ID, Name: m.Name, State: st, Incidents: inc, Uptime: uptime, Samples: total}
+			view := View{LatencyEnabled: m.recordsLatency(), MaintenanceActive: active[m.ID], WindowStart: start, WindowEnd: end, Buckets: buckets, ID: m.ID, Name: name(m), State: st, Incidents: inc, Uptime: uptime, Samples: total}
 			if m.recordsLatency() && st.Checked != 0 && st.Pass > 0 {
 				latency := st.Latency
 				view.LatencyMS = &latency

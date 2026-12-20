@@ -195,3 +195,107 @@ func TestTechnicalDetailsOnlyInAuthenticatedOwnerSnapshot(t *testing.T) {
 		t.Fatal("owner details lacked authentication")
 	}
 }
+
+func TestStatusPageMonitorNamesStayScoped(t *testing.T) {
+	s := testStore(t)
+	t.Setenv("ALIAS_PASSWORD", "owner-password-for-alias-test")
+	m := testMonitor()
+	m.Public = true
+	original := m.Name
+	alias := "Public <service>"
+	c := Config{OwnerUser: "owner", OwnerPasswordEnv: "ALIAS_PASSWORD", Monitors: []Monitor{m}, StatusPages: []StatusPage{
+		{Slug: "main", Name: "Main", Monitors: []string{m.ID}, MonitorNames: map[string]string{m.ID: alias}},
+		{Slug: "other", Name: "Other", Monitors: []string{m.ID}},
+	}}
+	h := handler(c, s)
+	for _, base := range []string{"/api/status/main", "/api/status/other", "/api/public", "/api/private"} {
+		for _, detail := range []bool{false, true} {
+			path := base
+			if detail {
+				path += "/" + m.ID
+			}
+			req := httptest.NewRequest("GET", path, nil)
+			if base == "/api/private" {
+				req.SetBasicAuth("owner", "owner-password-for-alias-test")
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("%s: %d", path, rec.Code)
+			}
+			var row struct {
+				ID   string
+				Name string
+			}
+			if detail {
+				if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
+					t.Fatal(err)
+				}
+			} else if strings.HasPrefix(base, "/api/status/") {
+				var page struct {
+					Monitors []struct {
+						ID   string
+						Name string
+					}
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Monitors) != 1 {
+					t.Fatalf("%s: wrong membership", path)
+				}
+				row = page.Monitors[0]
+			} else {
+				var rows []struct {
+					ID   string
+					Name string
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 {
+					t.Fatalf("%s: wrong membership", path)
+				}
+				row = rows[0]
+			}
+			want := original
+			if base == "/api/status/main" {
+				want = alias
+			}
+			if row.ID != m.ID || row.Name != want {
+				t.Fatalf("%s: got %+v", path, row)
+			}
+		}
+	}
+	if c.Monitors[0].Name != original {
+		t.Fatal("alias mutated configured monitor")
+	}
+}
+
+func TestStatusPageMonitorNameValidation(t *testing.T) {
+	for _, tc := range []struct {
+		names string
+		valid bool
+	}{
+		{"{}", true},
+		{"{web: Public service}", true},
+		{"{other: Wrong member}", false},
+		{"{web: ''}", false},
+		{"{web: '   '}", false},
+	} {
+		t.Run(tc.names, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "config.yaml")
+			body := "owner_password_env: PASSWORD\nmonitors:\n  - id: web\n    type: http\n    target: https://example.com/\n    public: true\nstatus_pages:\n  - slug: main\n    name: Main\n    monitors: [web]\n    monitor_names: " + tc.names + "\n"
+			if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := loadConfig(p)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+			if err == nil && tc.names != "{}" && c.StatusPages[0].MonitorNames["web"] != "Public service" {
+				t.Fatal("alias not loaded")
+			}
+		})
+	}
+}

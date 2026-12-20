@@ -21,9 +21,10 @@ import (
 )
 
 type StatusPage struct {
-	Slug     string   `yaml:"slug"`
-	Name     string   `yaml:"name"`
-	Monitors []string `yaml:"monitors"`
+	Slug         string            `yaml:"slug"`
+	Name         string            `yaml:"name"`
+	Monitors     []string          `yaml:"monitors"`
+	MonitorNames map[string]string `yaml:"monitor_names"`
 }
 type Config struct {
 	APITokens         []APIToken   `yaml:"api_tokens"`
@@ -216,6 +217,11 @@ func loadConfig(path string) (Config, error) {
 				if m.ID == id && !m.Public {
 					return c, fmt.Errorf("status page %s: monitor %s must be public", p.Slug, id)
 				}
+			}
+		}
+		for id, name := range p.MonitorNames {
+			if !members[id] || strings.TrimSpace(name) == "" {
+				return c, fmt.Errorf("status page %s: monitor_names require page members and nonempty names", p.Slug)
 			}
 		}
 	}
