@@ -66,6 +66,9 @@ func TestTelegramStatusSnapshot(t *testing.T) {
 	if _, err := s.Exec(`INSERT INTO maintenance VALUES('6','test','planned','test',1000,3000,NULL)`); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.hideUntilOK("5"); err != nil {
+		t.Fatal(err)
+	}
 	// Historical state for a removed monitor must not affect the summary.
 	m := testMonitor()
 	m.ID = "removed"
@@ -77,12 +80,12 @@ func TestTelegramStatusSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"Total: 9", "Up: 1", "Down: 6", "Unknown: 1", "Maintenance: 1", "01.01.1970", "1. Check 5", "5. Check 1"} {
+	for _, part := range []string{"Total: 8", "Up: 1", "Down: 5", "Unknown: 1", "Maintenance: 1", "01.01.1970", "1. Check 4", "5. Check 0"} {
 		if !strings.Contains(body, part) {
 			t.Errorf("missing %q in %s", part, body)
 		}
 	}
-	for _, part := range []string{"Check 0", "Check 6", "removed"} {
+	for _, part := range []string{"Check 5", "Check 6", "removed"} {
 		if strings.Contains(body, part) {
 			t.Errorf("unexpected %q", part)
 		}
@@ -94,6 +97,60 @@ func TestTelegramStatusSnapshot(t *testing.T) {
 	if err != nil || !strings.Contains(empty, "No checks are currently down") {
 		t.Fatalf("%q %v", empty, err)
 	}
+}
+
+func TestTelegramStatusHiddenUntilRecovery(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	m := testMonitor()
+	m.Name = "Deferred check"
+	m.Failures, m.Successes = 1, 1
+	m.Interval = "300s"
+	now := time.Now().Add(time.Second)
+	if err := s.recordAt(m, false, 0, "failed", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.hideUntilOK(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Monitors: []Monitor{m}}
+	assertStatus := func(total, up, down int, listed bool) {
+		t.Helper()
+		body, err := s.telegramStatus(ctx, c, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{fmt.Sprintf("Total: %d\n", total), fmt.Sprintf("Up: %d\n", up), fmt.Sprintf("Down: %d\n", down)} {
+			if !strings.Contains(body, part) {
+				t.Errorf("missing %q in %s", part, body)
+			}
+		}
+		if strings.Contains(body, m.Name) != listed {
+			t.Fatalf("unexpected down list: %s", body)
+		}
+		if down == 0 && !strings.Contains(body, "No checks are currently down.") {
+			t.Fatalf("unexpected empty list: %s", body)
+		}
+	}
+	assertStatus(0, 0, 0, false)
+	// Monitoring continues while hidden; recovery requires ten healthy minutes.
+	now = now.Add(time.Second)
+	if err := s.recordAt(m, true, 0, "", false, now); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(0, 0, 0, false)
+	for i := 0; i < 2; i++ {
+		now = now.Add(300 * time.Second)
+		if err := s.recordAt(m, true, 0, "", false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertStatus(1, 1, 0, false)
+	now = now.Add(time.Second)
+	if err := s.recordAt(m, false, 0, "failed", false, now); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(1, 0, 1, true)
 }
 
 func TestTelegramCommandsDurableReplyAndDelivery(t *testing.T) {

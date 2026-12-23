@@ -39,7 +39,16 @@ func (s *Store) telegramStatus(ctx context.Context, c Config, now time.Time) (st
 	}
 	down := []downCheck{}
 	counts := map[string]int{}
+	total := 0
 	for _, m := range c.Monitors {
+		var hidden bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snoozes WHERE id=?)`, m.ID).Scan(&hidden); err != nil {
+			return "", err
+		}
+		if hidden {
+			continue
+		}
+		total++
 		status := "unknown"
 		var since int64
 		err = tx.QueryRowContext(ctx, `SELECT status,coalesce((SELECT down_since FROM observation_windows WHERE id=states.id),0) FROM states WHERE id=?`, m.ID).Scan(&status, &since)
@@ -70,7 +79,7 @@ func (s *Store) telegramStatus(ctx context.Context, c Config, now time.Time) (st
 	if clock.Label != "" {
 		stamp = now.In(clock.Location).Format("02.01.2006 15:04:05") + " " + clock.Label
 	}
-	body := fmt.Sprintf("Watchlight status · %s\nTotal: %d\n✅ Up: %d\n🔴 Down: %d\n❔ Unknown: %d\n🔧 Maintenance: %d", stamp, len(c.Monitors), counts["up"], counts["down"], counts["unknown"], counts["maintenance"])
+	body := fmt.Sprintf("Watchlight status · %s\nTotal: %d\n✅ Up: %d\n🔴 Down: %d\n❔ Unknown: %d\n🔧 Maintenance: %d", stamp, total, counts["up"], counts["down"], counts["unknown"], counts["maintenance"])
 	sort.Slice(down, func(i, j int) bool {
 		if down[i].since == down[j].since {
 			return down[i].name < down[j].name

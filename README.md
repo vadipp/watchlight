@@ -104,7 +104,8 @@ Uncomment `telegram` in the example and provide the named token/chat variables.
 In the configured private destination chat, `/status` returns total, up, down,
 unknown and maintenance counts, followed by up to five currently down checks,
 newest outage first. Maintenance checks have their own count and are omitted
-from the down list. Times use the configured Telegram timezone. Commands from
+from the down list. Checks hidden until recovery are excluded from both the
+counts and the down list. Times use the configured Telegram timezone. Commands from
 other chats, groups and channels are ignored. The primary polls for commands;
 do not configure a webhook or another update consumer for the same bot.
 Replies share alert delivery pacing and retries. Repeated pending requests are
