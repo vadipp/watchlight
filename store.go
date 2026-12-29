@@ -7,10 +7,16 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
-type Store struct{ *sql.DB }
+type Store struct {
+	*sql.DB
+	// Serialize mute changes with delivery so no in-flight alert can finish
+	// after a successful mute acknowledgement.
+	notificationMu sync.Mutex
+}
 type State struct {
 	ID      string  `json:"id"`
 	Status  string  `json:"status"`
@@ -40,7 +46,7 @@ func openStore(path string) (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db}
+	s := &Store{DB: db}
 	_, e = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS states(id TEXT PRIMARY KEY,status TEXT NOT NULL,checked INTEGER NOT NULL,latency REAL NOT NULL,fail INTEGER NOT NULL,pass INTEGER NOT NULL,error TEXT NOT NULL,fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS results(id TEXT NOT NULL,time INTEGER NOT NULL,ok INTEGER NOT NULL,latency REAL NOT NULL);
@@ -57,6 +63,7 @@ CREATE TABLE IF NOT EXISTS heartbeat_reports(id TEXT PRIMARY KEY,time INTEGER NO
 CREATE TABLE IF NOT EXISTS heartbeat_samples(id TEXT PRIMARY KEY,version INTEGER NOT NULL,consumed INTEGER NOT NULL);
 INSERT OR IGNORE INTO heartbeat_samples SELECT id,0,-1 FROM heartbeats;
 CREATE TABLE IF NOT EXISTS snoozes(id TEXT PRIMARY KEY,armed INTEGER NOT NULL,passes INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mutes(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS snooze_recovery(id TEXT PRIMARY KEY,since INTEGER NOT NULL,last INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS maintenance(monitor_id TEXT NOT NULL,operation_id TEXT NOT NULL,reason TEXT NOT NULL,source TEXT NOT NULL,starts_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,completed_at INTEGER,PRIMARY KEY(monitor_id,operation_id));
 CREATE INDEX IF NOT EXISTS maintenance_window ON maintenance(monitor_id,starts_at,expires_at);
@@ -153,6 +160,10 @@ LEFT JOIN heartbeat_samples b ON b.id=h.id WHERE h.id=?`, m.ID).Scan(&last, &det
 		return snoozeErr
 	}
 	snoozed := snoozeErr == nil
+	var muted bool
+	if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM mutes WHERE id=?)", m.ID).Scan(&muted); e != nil {
+		return e
+	}
 	recovered := false
 	if snoozed {
 		var since, last int64
@@ -258,8 +269,8 @@ LEFT JOIN heartbeat_samples b ON b.id=h.id WHERE h.id=?`, m.ID).Scan(&last, &det
 	if fp != configFP {
 		alertStatus = old
 	}
-	if !active {
-		if notify && !snoozed && v.Status != alertStatus && (v.Status == "down" || alertStatus == "down") {
+	if !active || muted {
+		if notify && !muted && !snoozed && v.Status != alertStatus && (v.Status == "down" || alertStatus == "down") {
 			if e = enqueueNotification(tx, m, v.Status, lat, detail, now, ""); e != nil {
 				return e
 			}
@@ -275,7 +286,7 @@ LEFT JOIN heartbeat_samples b ON b.id=h.id WHERE h.id=?`, m.ID).Scan(&last, &det
 			return e
 		}
 	}
-	if notify && recovered && !active {
+	if notify && !muted && recovered && !active {
 		if e = enqueueNotification(tx, m, "up", lat, detail, now, "; recovered and is visible again"); e != nil {
 			return e
 		}

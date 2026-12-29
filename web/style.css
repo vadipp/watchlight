@@ -340,7 +340,7 @@ svg polyline {
   border-radius: 9px;
   background: var(--bg);
 }
-.window-selector button {
+.window-selector button, .mute-controls button {
   padding: 6px 14px;
   min-height: 36px;
   border: 1px solid transparent;
@@ -350,7 +350,7 @@ svg polyline {
   font-size: 13px;
   font-weight: 600;
 }
-.window-selector button:hover {
+.window-selector button:hover, .mute-controls button:hover {
   background: #22323f;
   color: var(--text);
 }
@@ -359,12 +359,12 @@ svg polyline {
   border-color: #3c7763;
   color: var(--green);
 }
-.window-selector button:focus-visible {
+.window-selector button:focus-visible, .mute-controls button:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 2px;
 }
 @media (max-width: 750px) {
-  .window-selector button { min-height: 44px; padding: 8px 12px; }
+  .window-selector button, .mute-controls button { min-height: 44px; padding: 8px 12px; }
 }
 .bar { display: flex; flex-direction: column; overflow: hidden; padding: 0; border: 0; }
 .bar-segment { display: block; flex-basis: 0; min-height: 0; background: var(--green); }
@@ -424,3 +424,4 @@ footer.note { margin: 24px 0 0; }
 .history-legend .down { color: var(--red); }
 .history-legend .unknown { color: #586776; }
 .history-legend .maintenance { color: #388bfd; }
+.mute-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }

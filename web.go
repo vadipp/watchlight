@@ -19,6 +19,7 @@ import (
 var assets embed.FS
 
 type View struct {
+	Muted               bool           `json:"muted,omitempty"`
 	LatencyEnabled      bool           `json:"latency_enabled"`
 	HeartbeatReceivedAt int64          `json:"heartbeat_received_at,omitempty"`
 	Maintenance         []Maintenance  `json:"maintenance,omitempty"`
@@ -39,6 +40,7 @@ type View struct {
 }
 
 type MonitorSummary struct {
+	Muted       bool   `json:"muted,omitempty"`
 	Maintenance bool   `json:"maintenance"`
 	Hidden      bool   `json:"hidden,omitempty"`
 	ID          string `json:"id"`
@@ -85,6 +87,7 @@ func handler(c Config, s *Store) http.Handler {
 		}
 	}
 	maintenanceRoutes(mux, c, s, auth)
+	muteRoutes(mux, c, s, auth)
 	monitorStatusRoute(mux, c, s, auth)
 	snapshot := func(private bool, page *StatusPage) http.HandlerFunc {
 		name := func(m Monitor) string {
@@ -106,6 +109,14 @@ func handler(c Config, s *Store) http.Handler {
 			if err != nil {
 				http.Error(w, "Storage unavailable", 503)
 				return
+			}
+			muted := map[string]bool{}
+			if private {
+				muted, err = s.mutesContext(r.Context())
+				if err != nil {
+					http.Error(w, "Storage unavailable", 503)
+					return
+				}
 			}
 			allowed := func(m Monitor) bool {
 				if private {
@@ -151,6 +162,7 @@ func handler(c Config, s *Store) http.Handler {
 					if private {
 						v.Group = m.Group
 						v.Hidden = hidden[m.ID]
+						v.Muted = muted[m.ID]
 					}
 					list = append(list, v)
 				}
@@ -233,6 +245,7 @@ func handler(c Config, s *Store) http.Handler {
 				view.LatencyMS = &latency
 			}
 			if private {
+				view.Muted = muted[m.ID]
 				view.Maintenance, e = s.maintenanceHistory(r.Context(), m.ID, start, end)
 				if e != nil {
 					http.Error(w, "Storage unavailable", 503)

@@ -101,6 +101,23 @@ Raw retention shorter than the selected window appears as unknown coverage.
 
 Uncomment `telegram` in the example and provide the named token/chat variables.
 
+Use **Mute alerts** / **Unmute alerts** in an owner's check details to suppress
+automatic down and recovery notifications for that check. Mutes persist in
+SQLite until explicitly removed, including across restarts and recoveries.
+Checks, thresholds, incidents, uptime and history continue normally. Muted checks
+stay visible on owner/public dashboards and in `/status` counts and its failed-check
+list. The owner dashboard marks them as muted; public status remains unchanged.
+Muting discards that check's queued transition alerts and waits for any alert
+already being delivered before acknowledging the change. Unmuting does not replay
+muted transitions; future transitions notify normally. This is separate from
+finite maintenance and hiding checks until recovery.
+
+The owner-authenticated API is `PUT /api/mute/{id}` with JSON
+`{"muted":true}` or `{"muted":false}`. It requires HTTP Basic authentication,
+JSON content type and a same-origin browser request. Scoped maintenance/status
+tokens do not grant permission to mute. The owner list and detail APIs expose
+`muted: true` for muted checks; public APIs omit this private setting.
+
 In the configured private destination chat, `/status` returns total, up, down,
 unknown and maintenance counts, followed by up to five currently down checks,
 newest outage first. Maintenance checks have their own count and are omitted

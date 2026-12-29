@@ -297,6 +297,8 @@ type notificationWorker struct {
 }
 
 func (w *notificationWorker) tick(ctx context.Context, now int64) error {
+	w.store.notificationMu.Lock()
+	defer w.store.notificationMu.Unlock()
 	var state deliveryState
 	var data string
 	err := w.store.QueryRow("SELECT value FROM metadata WHERE key='telegram_delivery'").Scan(&data)

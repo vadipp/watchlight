@@ -11,6 +11,8 @@ const detailKey = () => JSON.stringify([selected, selectedWindow]);
 let selected = null,
   views = [];
 const expandedGroups = new Map();
+const mutePending = new Set(), muteErrors = new Map();
+let muteRevision = 0;
 const el = (tag, text, cls) => {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = text;
@@ -81,7 +83,7 @@ function render() {
     b.append(
       el("span", undefined, "dot " + (v.maintenance ? "maintenance" : v.state.status)),
       el("span", v.name),
-      el("small", v.maintenance ? "maintenance" : v.state.status),
+      el("small", (v.maintenance ? "maintenance" : v.state.status) + (v.muted ? " · muted" : "")),
     );
     b.onclick = () => {
       selected = v.id;
@@ -114,6 +116,16 @@ function renderDetail() {
     return;
   }
   detail.append(el("h2", summary.name));
+  if (privateView) {
+    const controls = el("div", undefined, "mute-controls");
+    const button = el("button", mutePending.has(summary.id) ? "Saving…" : summary.muted ? "Unmute alerts" : "Mute alerts");
+    button.disabled = mutePending.has(summary.id);
+    button.onclick = () => updateMute(summary.id, !summary.muted);
+    controls.append(button);
+    if (summary.muted) controls.append(el("span", "Alerts muted · status and history continue.", "label"));
+    detail.append(controls);
+    if (muteErrors.has(summary.id)) detail.append(el("p", muteErrors.get(summary.id), "label error"));
+  }
   if (summary.hidden) detail.append(el("p", "Hidden until recovery · excluded from dashboard status and alerts. Monitoring and history continue.", "label"));
   const selector = el("div", undefined, "window-selector");
   selector.setAttribute("role", "group");
@@ -313,10 +325,12 @@ async function loadDetail(force = false) {
 async function refreshList() {
   if (listLoading) return;
   listLoading = true;
+  const revision = muteRevision;
   try {
     const r = await fetch(endpoint, {cache: "no-store"});
     if (!r.ok) throw Error();
     const data = await r.json();
+    if (revision !== muteRevision) return;
     views = statusSlug ? data.monitors : data;
     if (!views.some(v => v.id === selected)) {
       selected = views[0]?.id ?? null;
@@ -331,6 +345,27 @@ async function refreshList() {
     document.querySelector("#summary").className = "summary unknown";
     document.querySelector("#updated").textContent = "Connection lost · displayed statuses may be stale";
   } finally { listLoading = false; }
+}
+async function updateMute(id, muted) {
+  if (mutePending.has(id)) return;
+  mutePending.add(id);
+  muteErrors.delete(id);
+  renderDetail();
+  try {
+    const response = await fetch("/api/mute/" + encodeURIComponent(id), {
+      method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({muted}), signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw Error();
+    const result = await response.json();
+    muteRevision++;
+    views = views.map(v => v.id === id ? {...v, muted: result.muted} : v);
+  } catch {
+    muteErrors.set(id, "Unable to confirm alert setting. Refresh to check before retrying.");
+  } finally {
+    mutePending.delete(id);
+    render();
+  }
 }
 function healthIndicator(key, icon, description, state) {
   const panel = document.querySelector("#delivery");

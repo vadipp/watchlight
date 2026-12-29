@@ -130,7 +130,7 @@ func execute() int {
 		defer cancel()
 		srv.Shutdown(shutdown)
 	}()
-	log.Printf("Watchlight listening on %s (%s)", c.Listen, strings.Join([]string{"read-only UI", "SQLite"}, ", "))
+	log.Printf("Watchlight listening on %s (%s)", c.Listen, strings.Join([]string{"owner dashboard", "SQLite"}, ", "))
 	if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
 		log.Print(e)
 		return 1

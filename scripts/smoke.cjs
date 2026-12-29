@@ -145,6 +145,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
           "Private Home Assistant",
         "service selection failed",
       );
+      await admin.getByRole("button", {name: "Mute alerts", exact: true}).click();
+      await admin.getByRole("button", {name: "Unmute alerts", exact: true}).waitFor();
+      assert((await (await fetch(base + "/api/private", {headers: auth})).json()).find(v => v.id === "ha").muted, "mute not persisted through API");
+      assert((await admin.locator(".service").count()) === 2, "mute hid a check");
+      await admin.reload();
+      await admin.getByRole("button", {name: /Private Home Assistant/}).click();
+      await admin.getByRole("button", {name: "Unmute alerts", exact: true}).waitFor();
+      await admin.setViewportSize({width: 1100, height: 900});
+      if (process.env.MUTE_SCREENSHOT) await admin.screenshot({path: process.env.MUTE_SCREENSHOT, fullPage: true});
+      await admin.setViewportSize({width: 390, height: 844});
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "muted mobile overflow");
+      if (process.env.MUTE_MOBILE_SCREENSHOT) await admin.screenshot({path: process.env.MUTE_MOBILE_SCREENSHOT, fullPage: true});
+      await admin.getByRole("button", {name: "Unmute alerts", exact: true}).click();
+      await admin.getByRole("button", {name: "Mute alerts", exact: true}).waitFor();
+      assert(!(await (await fetch(base + "/api/private", {headers: auth})).json()).find(v => v.id === "ha").muted, "unmute not applied");
+      assert(await page.getByRole("button", {name: /Mute alerts/}).count() === 0, "public mute controls leaked");
       assert(errors.length === 0, "browser errors " + errors.join(","));
       console.log(
         "Browser: public/private views, selection, mobile width and JavaScript passed",
